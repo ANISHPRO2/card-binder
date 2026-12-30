@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Card Binder</title>
+<meta name="claude:search" content="A phone-friendly card collection log. Take a photo of a trading card such as a Pokémon card, name it, and keep it in a binder-style grid. A digital card binder or collection tracker.">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#e8eefc;--page:#fff;--ink:#17234a;--dim:#56628a;--pocket:#c5d0ee;--act:#ffcb2e;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1630;--page:#1a2447;--ink:#eef2ff;--dim:#a9b4da;--pocket:#3a4778;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1630;--page:#1a2447;--ink:#eef2ff;--dim:#a9b4da;--pocket:#3a4778;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Fredoka,system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:20px 14px 110px}
+h1{margin:0;font-size:32px}
+#count{color:var(--dim);margin:2px 0 14px}
+input,textarea{width:100%;font:inherit;color:var(--ink);background:var(--page);border:2px solid var(--pocket);border-radius:10px;padding:10px;margin-bottom:10px}
+#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;background:var(--page);padding:10px;border-radius:14px}
+.slot{aspect-ratio:5/7;border:2px solid var(--pocket);border-radius:8px;padding:0;overflow:hidden;background:none}
+.slot img{width:100%;height:100%;object-fit:cover;display:block}
+#add{position:fixed;left:14px;right:14px;bottom:0;margin:0 auto env(safe-area-inset-bottom,0px);max-width:492px;transform:translateY(-14px);text-align:center}
+.btn{display:block;width:100%;font:700 18px Fredoka,system-ui,sans-serif;background:var(--act);color:#17234a;border:0;border-radius:14px;padding:15px;cursor:pointer}
+.quiet{background:none;color:var(--ink);border:2px solid var(--pocket);margin-top:8px}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+#add:focus-within{outline:3px solid var(--ink)}
+dialog{width:min(92vw,420px);max-height:90%;border:0;border-radius:18px;background:var(--page);color:var(--ink);padding:16px}
+dialog::backdrop{background:#000a}
+#preview{display:block;max-width:100%;max-height:48vh;margin:0 auto 12px;border-radius:10px}
+#msg{color:var(--dim);margin:8px 0 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Card Binder</h1>
+<p id="count">Loading…</p>
+<input id="search" type="search" placeholder="Search by name or notes" aria-label="Search cards">
+<div id="grid"></div>
+<p id="msg" role="status"></p>
+</main>
+<label id="add" class="btn">📷 Snap a new card<input id="file" type="file" accept="image/*" capture="environment"></label>
+<dialog id="sheet">
+<img id="preview" alt="Card photo">
+<input id="name" placeholder="Card name" aria-label="Card name">
+<input id="num" inputmode="text" placeholder="Card number, e.g. 4 from 4/102" aria-label="Card number">
+<textarea id="note" rows="2" placeholder="Notes: set, number, condition" aria-label="Notes"></textarea>
+<button class="btn quiet" id="check" style="margin:0 0 8px">Check value</button>
+<p id="value" role="status"></p>
+<div id="matches"></div>
+<button class="btn" id="save">Save card</button>
+<button class="btn quiet" id="close">Cancel</button>
+<button class="btn quiet" id="del">Delete card</button>
+</dialog>
+<script>
+const $=id=>document.getElementById(id);
+let db,cards=[],cur;
+const say=t=>$('msg').textContent=t;
+function tx(mode,fn){return new Promise((ok,no)=>{const t=db.transaction('cards',mode),r=fn(t.objectStore('cards'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)})}
+function draw(){
+const q=$('search').value.toLowerCase();
+const list=cards.filter(c=>(c.name+' '+c.note).toLowerCase().includes(q)).sort((a,b)=>b.id-a.id);
+$('count').textContent=cards.length+(cards.length===1?' card':' cards')+' collected'+(cards.some(c=>c.usd!=null)?', about $'+cards.reduce((t,c)=>t+(c.usd||0),0).toFixed(2):'');
+$('grid').replaceChildren(...list.map(c=>{const b=document.createElement('button');b.className='slot';b.setAttribute('aria-label',c.name||'Unnamed card');const i=new Image();i.src=c.img;i.alt='';b.append(i);b.onclick=()=>show(c);return b}));
+for(let n=list.length;n<9||n%3;n++){const d=document.createElement('div');d.className='slot';$('grid').append(d)}
+}
+function show(c){cur=c;$('preview').src=c.img;$('name').value=c.name;$('note').value=c.note;$('num').value=c.num||'';$('matches').replaceChildren();showValue();$('del').hidden=!cards.includes(c);$('del').textContent='Delete card';$('sheet').showModal()}
+$('file').onchange=e=>{
+const f=e.target.files[0];e.target.value='';if(!f)return;
+const i=new Image(),u=URL.createObjectURL(f);
+i.onload=()=>{const s=Math.min(1,1200/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*s;c.height=i.height*s;c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);say('');show({id:Date.now(),img:c.toDataURL('image/jpeg',.85),name:'',note:''})};
+i.onerror=()=>say('That photo couldn’t be opened. Try taking it again.');
+i.src=u};
+$('save').onclick=async()=>{
+const c={...cur,name:$('name').value.trim(),note:$('note').value.trim(),num:$('num').value.trim()};
+try{await tx('readwrite',s=>s.put(c));cards=cards.filter(x=>x.id!==c.id).concat(c);say('Card saved.')}
+catch(e){say('Couldn’t save. Check that your phone has free space and you aren’t in private browsing.')}
+$('sheet').close();draw()};
+$('del').onclick=async()=>{
+if($('del').textContent==='Delete card'){$('del').textContent='Tap again to delete';return}
+try{await tx('readwrite',s=>s.delete(cur.id));cards=cards.filter(x=>x.id!==cur.id);say('Card deleted.')}catch(e){say('Couldn’t delete. Try again.')}
+$('sheet').close();draw()};
+$('close').onclick=()=>$('sheet').close();
+$('search').oninput=draw;
+const API='https://api.tcgdex.net/v2/en/cards';
+function showValue(){$('value').textContent=cur.priced?cur.priced:''}
+async function get(u){const r=await fetch(u);if(!r.ok)throw 0;return r.json()}
+const norm=v=>String(v).split('/')[0].trim().replace(/^0+/,'').toLowerCase();
+$('check').onclick=async()=>{
+const card=cur,name=$('name').value.trim(),num=norm($('num').value);
+$('matches').replaceChildren();
+if(!name){$('value').textContent='Type the card name first.';return}
+$('value').textContent='Searching…';
+try{
+let list=await get(API+'?name='+encodeURIComponent(name));
+if(num)list=list.filter(c=>norm(c.localId)===num);
+if(card!==cur)return;
+$('value').textContent=list.length?'Tap your exact card:':'No match. Check the spelling and number.';
+for(const m of list.slice(0,12)){
+const b=document.createElement('button');b.className='btn quiet';b.textContent=m.name+' #'+m.localId+' ('+m.id+')';
+if(m.image){const i=new Image();i.src=m.image+'/low.webp';i.alt='';i.style.cssText='width:90px;display:block;margin:0 auto 6px';b.prepend(i)}
+b.onclick=()=>price(card,m.id);$('matches').append(b)}
+}catch(e){$('value').textContent='Price lookup failed. It needs internet and works on your own website, not inside the Claude app.'}
+};
+async function price(card,id){
+$('value').textContent='Getting price…';
+try{
+const p=(await get(API+'/'+id)).pricing||{},out=[];let usd=null;
+for(const [k,v] of Object.entries(p.tcgplayer||{}))if(v&&v.marketPrice!=null){out.push(k+' $'+v.marketPrice);if(usd===null)usd=v.marketPrice}
+if(p.cardmarket&&p.cardmarket.trend!=null)out.push('Cardmarket €'+p.cardmarket.trend);
+if(card!==cur)return;
+cur.usd=usd;cur.priced=out.length?out.join(', ')+' (checked '+new Date().toLocaleDateString()+')':'No price listed for this card.';
+$('matches').replaceChildren();showValue()
+}catch(e){$('value').textContent='Couldn’t get the price. Try again.'}
+}
+(async()=>{
+try{db=await new Promise((ok,no)=>{const r=indexedDB.open('binder',1);r.onupgradeneeded=()=>r.result.createObjectStore('cards',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});cards=await tx('readonly',s=>s.getAll());draw()}
+catch(e){draw();say('This browser is blocking storage, so cards can’t be saved here.')}
+})();
+</script>
+</body>
+</html>
